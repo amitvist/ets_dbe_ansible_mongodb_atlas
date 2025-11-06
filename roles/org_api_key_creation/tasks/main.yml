@@ -1,0 +1,31 @@
+- name: Set log_suppressed to true if not defined to hide sensitive information
+  # This is to ensure that sensitive information is not logged
+  ansible.builtin.set_fact:
+    org_api_key_creation_ansible_secure_logging: true
+  no_log: "{{ org_api_key_creation_ansible_secure_logging | default(true) }}"
+
+- name: Create Organization API Key
+  ansible.builtin.uri:
+    url: "{{ org_api_key_creation_api_key | replace('$org_id$', org_api_key_creation_atlas_org_id) }}"
+    method: POST
+    user: "{{ org_api_key_creation_atlas_org_public_key }}"
+    password: "{{ org_api_key_creation_atlas_org_private_key }}"
+    force_basic_auth: false
+    headers:
+      Accept: "application/vnd.atlas.2024-08-05+json"
+      Content-Type: "application/json"
+    body_format: json
+    body:
+      roles: "{{ org_api_key_creation_atlas_org_roles }}"
+      desc: "{{ org_api_key_creation_api_key_description }}"
+    return_content: true
+  register: org_api_key_creation_api_key_info
+  no_log: "{{ org_api_key_creation_ansible_secure_logging | default(true) }}"
+
+- name: Assign response
+  # This is to ensure that sensitive information is not logged
+  ansible.builtin.set_fact:
+    org_api_key_creation_response:
+      api_public_key: "{{ org_api_key_creation_api_key_info.json.publicKey }}"
+      api_private_key: "{{ org_api_key_creation_api_key_info.json.privateKey }}"
+  no_log: "{{ org_api_key_creation_ansible_secure_logging | default(true) }}"

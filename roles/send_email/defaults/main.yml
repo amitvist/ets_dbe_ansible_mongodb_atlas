@@ -1,0 +1,24 @@
+# Email metadata
+send_email_subject: "Automated Notification"
+send_email_from: "ES-Database@manulife.com"
+send_email_to: ""
+send_email_cc: ""
+
+# SMTP configuration
+send_email_smtp_host: "mail.manulife.com"
+send_email_smtp_port: 25
+send_email_smtp_username: ""
+send_email_smtp_password: ""
+send_email_use_tls: true
+
+# Email content
+send_email_body_template: "send_email_body.html.j2"
+send_email_task_name: "Default Task"
+send_email_task_status: "Success"
+send_email_subtype: "html"
+send_email_headers: []
+# Attachments (list of file paths)
+send_email_attachments: []
+
+# Conditional sending
+send_email_send_condition: true  # Set to false to skip sending

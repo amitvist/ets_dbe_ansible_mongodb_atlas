@@ -1,0 +1,8 @@
+org_api_key_creation_atlas_org_public_key: ""
+org_api_key_creation_atlas_org_private_key: ""
+org_api_key_creation_atlas_org_id: ""
+org_api_key_creation_atlas_org_roles: ""
+org_api_key_creation_atlas_org_name: ""
+org_api_key_creation_api_key_description: ""
+
+org_api_key_creation_api_key: "https://cloud.mongodb.com/api/atlas/v2/orgs/$org_id$/apiKeys"

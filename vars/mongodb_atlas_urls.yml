@@ -1,0 +1,9 @@
+get_userid_byname: "https://cloud.mongodb.com/api/atlas/v2/users/byName"
+create_org: "https://cloud.mongodb.com/api/atlas/v2/orgs"
+project_apikey: "https://cloud.mongodb.com/api/atlas/v2/groups"
+get_projectid_byname: "https://cloud.mongodb.com/api/atlas/v2/groups/byName"
+
+get_identity_providers: >-
+  https://cloud.mongodb.com/api/atlas/v2/federationSettings/$federation_id$/identityProviders?protocol=OIDC&idpType=WORKLOAD&protocol=SAML&idpType=WORKFORCE
+
+update_org_idp_config: "https://cloud.mongodb.com/api/atlas/v2/federationSettings/$federation_id$/connectedOrgConfigs/$org_id$"

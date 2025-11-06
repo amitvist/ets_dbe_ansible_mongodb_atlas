@@ -1,0 +1,357 @@
+# =====================================================================
+# Playbook: create_mongodb_atlas_org.yml
+#
+# What this does (high level)
+# ---------------------------
+# 1) Creates a new MongoDB Atlas Organization via the Atlas Admin API.
+# 2) Makes the ACL groups to specific role based on Confluence.
+#   (https://manulife-ets.atlassian.net/wiki/spaces/ES/pages/12896174138/MongoDB+Atlas+Database+Evergreen+Deployment+Guide)
+# 3) Emails the requester with the Org name, API Key with contributor role.
+#
+# Why we changed it
+# -----------------
+# • Old behavior: the job runner automatically became Organization Owner.
+# • New behavior: we assign ownership to the *team’s ACL group* requesting it.
+#
+# Inputs (typically provided by an Ansible Tower/AAP Survey)
+# ---------------------------------------------------------
+# • org_name_input        : Name of the new MongoDB Atlas Organization.
+# • requester_email       : Email address to receive the confirmation message.
+#
+# Secrets & prerequisites
+# -----------------------
+# • Atlas API keys are read from environment variables in the execution
+#   environment (or Tower credential injection):
+#     - ATLAS_PUBLIC_KEY
+#     - ATLAS_PRIVATE_KEY
+# • Outbound HTTPS to cloud.mongodb.com is required.
+# • SMTP host reachable from the execution environment for the mail step.
+#
+# API endpoints used (Atlas Admin API)
+# ------------------------------------
+# • GET /api/atlas/v2/users/byName"
+# • POST /api/atlas/v2/orgs"
+# • POST /api/atlas/v2/groups"
+# • GET /api/atlas/v2/federationSettings/$federation_id$/identityProviders?protocol=OIDC&idpType=WORKLOAD&protocol=SAML&idpType=WORKFORCE"
+# • PATCH /api/atlas/v2/federationSettings/$federation_id$/connectedOrgConfigs/$org_id$"
+#
+# Notes
+# -----
+# • Error handling checks the expected HTTP status codes for each request.
+# • Replace "smtp.company.com" with your SMTP relay.
+#
+# Author: shiva chidara Date: 2024-02-15
+# =====================================================================
+- name: Create MongoDB Atlas Organization using REST API
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/vars/mongodb_atlas_urls.yml"
+    - "{{ playbook_dir }}/vars/create_mongodb_atlas_org.yml"
+  vars:
+    atlas_public_key: "{{ lookup('env', 'DB_USER_ID') }}"
+    atlas_private_key: "{{ lookup('env', 'DB_PASSWORD') }}"
+    send_email_smtp_host: "{{ smtp_host }}"
+    send_email_smtp_port: "{{ smtp_port }}"
+    send_email_from: "{{ smtp_email_from }}"
+  tasks:
+    - name: Set log_suppressed to true if not defined to hide sensitive information
+      # This is to ensure that sensitive information is not logged
+      ansible.builtin.set_fact:
+        ansible_secure_logging: true
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Get MongoDB Atlas Cloud User Id
+      ansible.builtin.uri:
+        url: "{{ get_userid_byname }}/{{ default_owner_email }}"
+        method: GET
+        user: "{{ atlas_public_key }}"
+        password: "{{ atlas_private_key }}"
+        force_basic_auth: false
+        validate_certs: false
+        headers:
+          Accept: "application/vnd.atlas.2024-08-05+json"
+          Content-Type: "application/json"
+        return_content: true
+        status_code: 200
+      register: atlas_owner_id
+      ignore_errors: true
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Set Org Creation Information
+      # This is to ensure that sensitive information is not logged
+      ansible.builtin.set_fact:
+        org_name: "{{ azure_subscriptions | regex_replace('-S([0-9]+)', '-O\\1') }}"
+        get_all_identified_providers: "{{ get_identity_providers | replace('$federation_id$', federation_id) }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Get All Identitiy Providers to Map to Organization
+      ansible.builtin.uri:
+        url: "{{ get_all_identified_providers }}"
+        method: GET
+        user: "{{ atlas_public_key }}"
+        password: "{{ atlas_private_key }}"
+        force_basic_auth: false
+        validate_certs: false
+        headers:
+          Accept: "application/vnd.atlas.2024-08-05+json"
+          Content-Type: "application/json"
+        return_content: true
+        status_code: 200
+      register: atlas_identity_providers
+      ignore_errors: true
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Set Identifiers
+      ansible.builtin.set_fact:
+        data_access_ids: >-
+          {{
+            atlas_identity_providers.json.results
+            | selectattr('oktaIdpId','equalto',none)
+            | map(attribute = 'id')
+            | list
+          }}
+
+        okta_idp_id: >-
+          {{
+            atlas_identity_providers.json.results
+            | rejectattr('oktaIdpId','equalto',none)
+            | map(attribute = 'oktaIdpId')
+            | list
+            | first
+          }}
+
+        domain_allow_list: >-
+          {{
+            atlas_identity_providers.json.results
+            | rejectattr('oktaIdpId','equalto',none)
+            | map(attribute = 'associatedDomains')
+            | list
+            | first
+          }}
+
+        atlas_environment: "{{ (
+          (azure_subscriptions | upper) | regex_search('DEV|DEVELOPMENT|NONPRODUCTION|NONPROD') and 'dev' or
+          (azure_subscriptions | upper) | regex_search('PROD|PRODUCTION') and 'prod' or
+          'dev') | trim }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Create Atlas Organization
+      ansible.builtin.uri:
+        url: "{{ create_org }}"
+        method: POST
+        user: "{{ atlas_public_key }}"
+        password: "{{ atlas_private_key }}"
+        force_basic_auth: false
+        validate_certs: false
+        headers:
+          Accept: "application/vnd.atlas.2024-08-05+json"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          name: "{{ org_name }}"
+          orgOwnerId: "{{ atlas_owner_id.json.id }}"
+          federationSettingsId: "{{ federation_id }}"
+          apiKey:
+            desc: "initial api key"
+            roles:
+              - "ORG_OWNER"
+
+        return_content: true
+        status_code: 201
+      register: atlas_create_org
+      when: atlas_owner_id.status == 200
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Set Org Creation Information
+      # This is to ensure that sensitive information is not logged
+      ansible.builtin.set_fact:
+        org_id: "{{ atlas_create_org.json.organization.id }}"
+        org_public_key: "{{ atlas_create_org.json.apiKey.publicKey }}"
+        org_private_key: "{{ atlas_create_org.json.apiKey.privateKey }}"
+        org_api_key_ref: "{{ atlas_create_org.json.apiKey.links[0]['href'] }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Prepare update configs role_mappigs billing management
+      ansible.builtin.set_fact:
+        role_mappings:
+          - externalGroupName: "{{ role_mapping_external_group_ids['billing_management'] }}"
+            roleAssignments:
+              - orgId: "{{ org_id }}"
+                role: "ORG_READ_ONLY"
+              - orgId: "{{ org_id }}"
+                role: "ORG_BILLING_READ_ONLY"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Prepare update configs role_mappigs prereqs
+      ansible.builtin.set_fact:
+        env_roles:
+          orgId: "{{ org_id }}"
+          role: "ORG_OWNER"
+        env_db_ops: "{{ atlas_environment | lower ~ '_db_ops' }}"
+        asia_roles:
+          - orgId: "{{ org_id }}"
+            role: "ORG_READ_ONLY"
+          - orgId: "{{ org_id }}"
+            role: "ORG_BILLING_READ_ONLY"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Prepare update configs role_mappigs environment
+      ansible.builtin.set_fact:
+        role_mappings: "{{ role_mappings + [{
+          'externalGroupName': role_mapping_external_group_ids[env_db_ops],
+          'roleAssignments': [env_roles] }] }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Prepare update configs role_mappigs asia
+      ansible.builtin.set_fact:
+
+        role_mappings: "{{ role_mappings + [{
+          'externalGroupName': role_mapping_external_group_ids['asia_db_ops'],
+          'roleAssignments': asia_roles }] }}"
+
+      when: azure_subscriptions | upper | regex_search('ASIA')
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Prepare update identity providers for organization
+      ansible.builtin.set_fact:
+        config_body:
+          dataAccessIdentityProviderIds: "{{ data_access_ids }}"
+          domainAllowList: "{{ domain_allow_list }}"
+          domainRestrictionEnabled: true
+          identityProviderId: "{{ okta_idp_id }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Update Identity Providers in Organization
+      ansible.builtin.uri:
+        url: "{{ update_org_idp_config | replace('$federation_id$',federation_id) | replace('$org_id$',org_id) }}"
+        method: PATCH
+        user: "{{ org_public_key }}"
+        password: "{{ org_private_key }}"
+        force_basic_auth: false
+        validate_certs: false
+        headers:
+          Accept: "application/vnd.atlas.2024-08-05+json"
+          Content-Type: "application/json"
+        body_format: json
+        body: "{{ config_body }}"
+        return_content: true
+        status_code: 200
+      register: atlas_update_config_idp
+      when: atlas_create_org.status == 201
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Prepare update configs for organization with role mapping
+      ansible.builtin.set_fact:
+        config_body:
+          dataAccessIdentityProviderIds: "{{ data_access_ids }}"
+          domainAllowList: "{{ domain_allow_list }}"
+          domainRestrictionEnabled: true
+          identityProviderId: "{{ okta_idp_id }}"
+
+          roleMappings: "{{ role_mappings }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Update Identity Providers in Organization
+      ansible.builtin.uri:
+        url: "{{ update_org_idp_config | replace('$federation_id$',federation_id) | replace('$org_id$',org_id) }}"
+        method: PATCH
+        user: "{{ org_public_key }}"
+        password: "{{ org_private_key }}"
+        force_basic_auth: false
+        validate_certs: false
+        headers:
+          Accept: "application/vnd.atlas.2024-08-05+json"
+          Content-Type: "application/json"
+        body_format: json
+        body: "{{ config_body }}"
+
+        return_content: true
+        status_code: 200
+      register: atlas_update_config
+      when: atlas_update_config_idp.status == 200
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Set API Key creation variables
+      ansible.builtin.set_fact:
+        org_api_key_creation_atlas_org_public_key: "{{ org_public_key }}"
+        org_api_key_creation_atlas_org_private_key: "{{ org_private_key }}"
+        org_api_key_creation_atlas_org_id: "{{ org_id }}"
+        org_api_key_creation_atlas_org_name: "{{ org_name }}"
+        org_api_key_creation_ansible_secure_logging: "{{ ansible_secure_logging | default(true) }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Creating Orgaization API Key for SNOW Ticket
+      ansible.builtin.include_role:
+        name: org_api_key_creation
+      vars:
+        org_api_key_creation_atlas_org_roles: "{{ org_api_key_roles.snow_roles }}"
+        org_api_key_creation_api_key_description: "{{ api_key_description }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Notify In email for snow user
+      ansible.builtin.include_role:
+        name: send_email
+      vars:
+        send_email_send_condition: true
+        send_email_request_id: "{{ request_id }}"
+        send_email_subject: "{{ request_id }} | API Key for Created Organization: {{ org_name }} | AAP_{{ ansible_environment }}"
+        send_email_to: "{{ snow_email }}"
+        send_email_body: "{{ lookup('template', playbook_dir + '/templates/create_mongodb_atlas_org_email_api_key.j2') }}"
+        send_email_headers:
+          - Sensitivity=company-confidential
+          - Classification="Highly Confidential"
+          - Importance=high
+          - X-Priority=1
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Creating Orgaization API Key for Charge Back
+      ansible.builtin.include_role:
+        name: org_api_key_creation
+      vars:
+        org_api_key_creation_atlas_org_roles: "{{ org_api_key_roles.charge_back_roles }}"
+        org_api_key_creation_api_key_description: "{{ api_key_description }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Notify In email for Charge Back user
+      ansible.builtin.include_role:
+        name: send_email
+      vars:
+        send_email_send_condition: true
+        send_email_request_id: "{{ request_id }}"
+        send_email_subject: "{{ request_id }} | Charge Back - API Key for Created Organization: {{ org_name }} | AAP_{{ ansible_environment }}"
+        send_email_to: "{{ org_api_email.charge_back }}"
+        send_email_body: "{{ lookup('template', playbook_dir + '/templates/create_mongodb_atlas_org_email_api_key.j2') }}"
+        send_email_headers:
+          - Sensitivity=company-confidential
+          - Classification="Highly Confidential"
+          - Importance=high
+          - X-Priority=1
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Unassign Initial Organization API Key
+      ansible.builtin.uri:
+        url: "{{ org_api_key_ref }}"
+        method: DELETE
+        user: "{{ org_public_key }}"
+        password: "{{ org_private_key }}"
+        force_basic_auth: false
+        validate_certs: false
+        headers:
+          Accept: "application/vnd.atlas.2024-08-05+json"
+          Content-Type: "application/json"
+        return_content: true
+        status_code: 204
+      when: atlas_create_org.status == 201
+      no_log: "{{ ansible_secure_logging | default(true) }}"
+
+    - name: Notify In email
+      ansible.builtin.include_role:
+        name: send_email
+      vars:
+        send_email_send_condition: true
+        send_email_request_id: "{{ request_id }}"
+        send_email_subject: "{{ request_id }} | Mongo DB Atlas Organization Creation | AAP_{{ ansible_environment }}"
+        send_email_to: "{{ snow_email }},{{ default_email_notification_ids }}"
+        send_email_body: "{{ lookup('template', playbook_dir + '/templates/create_mongodb_atlas_org_email.j2') }}"
+      no_log: "{{ ansible_secure_logging | default(true) }}"

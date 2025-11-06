@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      line-height: 1.6;
+      color: #333;
+    }
+    .header {
+      font-size: 18px;
+      font-weight: bold;
+      color: #2E86C1;
+    }
+    .section {
+      margin-bottom: 15px;
+    }
+    .label {
+      font-weight: bold;
+    }
+    ul {
+      padding-left: 20px;
+    }
+  </style>
+</head>
+<body>
+  <p>Hello,</p>
+
+  <p>This is an automated message from Ansible.</p>
+
+  <div class="section">
+    {{ send_email_body | safe }}
+  </div>
+
+  <div class="section">
+    <p class="header">Job Metadata</p>
+    <ul>
+      <li><span class="label">Ansible Job:</span> {{ tower_job_id }} - {{ tower_job_template_name }}</li>
+      <li><span class="label">Executed By:</span> {{ tower_user_name }}</li>
+      <li><span class="label">Request ID:</span> {{ send_email_request_id }}</li>
+      <li><span class="label">Environment:</span> {{ ansible_environment }}</li>
+    </ul>
+  </div>
+
+</body>
+</html>

@@ -1,0 +1,78 @@
+# Role: send_email
+# File: roles/send_email/tasks/main.yml
+#
+# Summary:
+#   Conditionally sends a notification email via SMTP using community.general.mail.
+#   When the condition is false, a debug message is emitted and sending is skipped.
+#
+# Behavior:
+#   - When send_email_send_condition == false:
+#       Emits a debug message indicating email send is skipped.
+#   - When send_email_send_condition == true:
+#       Sends an email using the provided SMTP settings. Task is delegated to localhost.
+#
+# Requirements:
+#   - Ansible collection: community.general (for the mail module).
+#   - Reachable SMTP server with valid credentials (if authentication is required).
+#   - The email body template must exist at: <role_path>/templates/send_email_body.j2.
+#
+# Inputs (variables):
+#   - send_email_send_condition (bool, required):
+#       Controls whether to send the email or just log a skip message.
+#   - send_email_smtp_host (string, required):
+#       SMTP server hostname.
+#   - send_email_smtp_port (int, required):
+#       SMTP server port (e.g., 25, 587, 465).
+#   - send_email_smtp_username (string, optional):
+#       Username for SMTP authentication.
+#   - send_email_smtp_password (string, optional, sensitive):
+#       Password for SMTP authentication.
+#   - send_email_to (string | list[string], required):
+#       Recipient email address(es).
+#   - send_email_cc (string | list[string], optional):
+#       CC recipient(s).
+#   - send_email_from (string, required):
+#       Sender email address.
+#   - send_email_subject (string, required):
+#       Email subject line.
+#   - send_email_subtype (string, optional):
+#       Content subtype, e.g., "plain" or "html".
+#   - send_email_use_tls (bool, optional):
+#       When true, uses STARTTLS ("secure: starttls"); otherwise "secure: never".
+#   - send_email_attachments (list[string], optional, default=[]):
+#       File paths to attach to the email.
+#
+# Template:
+#   - Body content is rendered from the Jinja2 template: <role_path>/templates/send_email_body.j2.
+#
+# Security notes:
+#   - Protect SMTP credentials (use Ansible Vault or environment vars).
+#   - Ensure TLS is enabled (send_email_use_tls=true) when sending over untrusted networks.
+#
+# Execution context:
+#   - Task is delegated to localhost (email is sent from the control node).
+#
+# Logging:
+#   - Provides a clear debug message when the email send is skipped by condition.
+- name: Check if email should be sent
+  ansible.builtin.debug:
+    msg: "Skipping email send due to condition being false"
+  when: not send_email_send_condition
+
+- name: Send notification email
+  community.general.mail:
+    host: "{{ send_email_smtp_host }}"
+    port: "{{ send_email_smtp_port }}"
+    username: "{{ send_email_smtp_username }}"
+    password: "{{ send_email_smtp_password }}"
+    to: "{{ send_email_to }}"
+    cc: "{{ send_email_cc }}"
+    from: "{{ send_email_from }}"
+    subject: "{{ send_email_subject }}"
+    body: "{{ lookup('template', role_path + '/templates/send_email_body.j2') }}"
+    subtype: "{{ send_email_subtype }}"
+    secure: "{{ 'starttls' if send_email_use_tls else 'never' }}"
+    attach: "{{ send_email_attachments | default([]) }}"
+    headers: "{{ send_email_headers }}"
+  delegate_to: localhost
+  when: send_email_send_condition

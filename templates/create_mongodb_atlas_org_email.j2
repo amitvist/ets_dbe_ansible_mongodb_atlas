@@ -1,0 +1,6 @@
+
+{% if atlas_create_org is defined and "status" in atlas_create_org and atlas_create_org["status"] == 201 %}
+    <p> Organization <b>{{ org_name }}</b> is successfully created.</p>
+{% else %}
+    <p> there is error while creating the organization. check the job output for more details </p>
+{% endif %}

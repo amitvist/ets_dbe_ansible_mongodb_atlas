@@ -1,0 +1,20 @@
+federation_id: "5f76030afb53ee6901348837"
+# default owner is said to
+default_owner_email: "cet_dbe_adm_01@mfcgd.com"
+default_email_notification_ids: "ETS_DB_Services_MongoDB@manulife.com"
+
+role_mapping_external_group_ids:
+  billing_management: "ca3d8e4a-1e9f-4f34-855b-8c05eeb25a71"
+  dev_db_ops: "388d23db-21d4-4dc8-b386-fa44c5339a88"
+  prod_db_ops: "d1c9b972-bb96-45b2-8ced-fd4f17570988"
+  asia_db_ops: "185733a4-0454-4cc3-aa2e-5b4c27060f1b"
+
+org_api_key_roles:
+  snow_roles:
+    - "ORG_GROUP_CREATOR"
+  charge_back_roles:
+    - "ORG_READ_ONLY"
+    - "ORG_BILLING_READ_ONLY"
+
+org_api_email:
+  charge_back: "ETS_Insights_Team@manulife.com"
